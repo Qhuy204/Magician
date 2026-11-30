@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     xtts_python: str = ""
     omnivoice_model: str = "k2-fsa/OmniVoice"
     omnivoice_num_step: int = 32
+    omnivoice_onnx_dir: str = ""  # thư mục ONNX fused32 (omnivoice_lm/at_encoder/at_decoder); trống = data/omnivoice_onnx
     # Map mã ngôn ngữ của transcribe -> mã OmniVoice. ar:afb = Gulf Arabic (UAE); Saudi: ar:ars, Ai Cập: ar:arz, chuẩn: ar:arb
     omnivoice_lang_map: str = "ar:afb"
     coqui_tos_agreed: bool = False

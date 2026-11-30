@@ -125,3 +125,13 @@ tuỳ chọn XTTS-v2; mẫu từ chính vocal stem) → OmniVoice `duration` / a
 - ROCm Docker: KHÔNG dùng `group_add` trong compose — group `render` không tồn tại trong base image (crash
   "unable to find group render") và GID host khác nhau tùy máy. `docker-entrypoint.sh` start as root, đọc GID thật
   của /dev/kfd + /dev/dri/renderD*, tạo group đúng GID cho user magician, rồi drop privileges bằng runuser.
+
+## OmniVoice ONNX + DirectML (cho máy AMD Windows, 30/11/2026)
+- Repo export đúng: `D:\cache\omnivoice-onnx-afun9` (AFun9/Omnivoice-onnx) — monkey-patch giữ nguyên generation loop production, thay 3 forward bằng ONNX. Repo onnx-community trên HF SAI (loop simplified thiếu CFG → output noise).
+- Export: `export_audio_tokenizer.py` + `export_lm.py` (đã patch `_common.py` PT_MODEL_DIR trỏ vào HF snapshot). onnxsim chết với model >2GB (bỏ qua được); ORT optimizer SEGFAULT ở opt_level=99 nhưng chạy ở opt_level=2 (fusion 7087→3168 nodes) — xem `opt_both.py`. fp16 conversion của onnxconverter_common lỗi type mismatch trong RMSNorm — dùng `opt_model.convert_float_to_float16()` của ORT thì convert được NHƯNG fp16 trên DirectML ra noise (DML không fp32-accumulate như CUDA tensor core) → **chỉ dùng fp32-fused** (`output/omnivoice_lm_fused32`).
+- DirectML KHÔNG chạy được Higgs decoder (ConvTranspose → 80070057): decoder (và encoder) pin CPU, chỉ LM chạy DML. Decoder fp32 82MB nhỏ, không đáng kể.
+- Trộn session DML+CPU trong onnx-community từng segfault — với export AFun9 chưa gặp lại.
+- Kết quả RTX 3060: RTF 0.7-2.2 tuỳ tải máy ở num_step=8 (32 step: ~2.7), chất lượng ngang production (sim ar 0.72/es 0.82, CER ar 1.1%). num_step=8 giữ chất lượng ngang 32 — cân nhắc giảm cho cả production CUDA.
+- DirectML là Windows API: Docker/KHÔNG thể chuyển nó vào container — máy AMD Windows bắt buộc chạy native.
+- Bundle test cho máy AMD: `F:\magician-omnivoice-dml-test.zip` (source `D:\cache\dml-bundle`): setup.ps1 1 lệnh cài hết + test. Đã validate end-to-end trên máy này với python 3.13 venv sạch.
+- PowerShell .ps1 trên Windows PowerShell 5.1: file UTF-8 không BOM bị đọc theo ANSI → ký tự non-ASCII (em-dash, tiếng Việt có dấu) phá vỡ parser với lỗi rất khó hiểu. Fix: strip non-ASCII + ghi BOM (`\xef\xbb\xbf`). KHÔNG nhúng python vào ps1 bằng here-string — tách thành file .py riêng.

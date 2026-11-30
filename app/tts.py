@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 WORKER_DIR = Path(__file__).parent / "tts_workers"
 XTTS_LANGS = {"en", "es", "fr", "de", "it", "pt", "pl", "tr", "ru", "nl", "cs", "ar", "zh-cn", "hu", "ko", "ja", "hi"}
 # Số giây giọng mẫu tối ưu cho từng engine
-REF_SECONDS = {"omnivoice": 10.0, "xtts": 20.0}
+REF_SECONDS = {"omnivoice": 10.0, "omnivoice_onnx": 10.0, "xtts": 20.0}
 
 
 def engine() -> str:
@@ -30,12 +30,12 @@ def engine() -> str:
 
 def supports_duration() -> bool:
     """OmniVoice sinh được audio đúng độ dài yêu cầu; XTTS thì phải atempo."""
-    return engine() == "omnivoice"
+    return engine() in ("omnivoice", "omnivoice_onnx")
 
 
 def engine_lang(lang: str) -> str:
     code = lang.lower()
-    if engine() == "omnivoice":
+    if engine() in ("omnivoice", "omnivoice_onnx"):
         overrides = dict(x.split(":", 1) for x in settings.omnivoice_lang_map.split(",") if ":" in x)
         return overrides.get(code, code.split("-")[0])
     code = code if code in XTTS_LANGS else code.split("-")[0]
@@ -51,6 +51,13 @@ class Worker:
             if not settings.coqui_tos_agreed:
                 raise RuntimeError("XTTS-v2 dùng license CPML: đặt COQUI_TOS_AGREED=1 sau khi đã đọc license")
             python, args = settings.xtts_python or sys.executable, ["--model", settings.xtts_model]
+        elif eng == "omnivoice_onnx":
+            python = settings.omnivoice_python or sys.executable
+            args = ["--num-step", str(settings.omnivoice_num_step)]
+            if settings.omnivoice_model:
+                args += ["--model", settings.omnivoice_model]
+            if settings.omnivoice_onnx_dir:
+                args += ["--onnx-dir", settings.omnivoice_onnx_dir]
         else:
             python = settings.omnivoice_python or sys.executable
             args = ["--model", settings.omnivoice_model, "--num-step", str(settings.omnivoice_num_step)]

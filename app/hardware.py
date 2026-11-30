@@ -31,6 +31,8 @@ class WorkerProfile:
 # XTTS-v2: weights 1.8GB, peak +0.2GB, RSS 0.8GB, commit 3.7GB, spike ~4GB lúc load
 PROFILES = {
     "omnivoice": WorkerProfile(vram_gb=3.0, ram_gb=2.5, cpu_ram_gb=4.0, load_ram_gb=2.0, win_commit_gb=9.0),
+    # onnx fp32: scaffold torch fp32 2.5GB + ORT sessions (LM 2.4GB + AT 0.7GB) + workspace; weights LM vào VRAM của DML
+    "omnivoice_onnx": WorkerProfile(vram_gb=3.5, ram_gb=6.0, cpu_ram_gb=6.5, load_ram_gb=3.0, win_commit_gb=7.5),
     "xtts": WorkerProfile(vram_gb=2.6, ram_gb=1.0, cpu_ram_gb=3.0, load_ram_gb=4.5, win_commit_gb=4.0),
 }
 
