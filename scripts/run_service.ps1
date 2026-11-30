@@ -5,7 +5,9 @@ param([Parameter(Mandatory)][ValidateSet("api", "tunnel")][string]$Name)
 
 $ErrorActionPreference = "Continue"
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
-$Python = if ($env:MAGICIAN_PYTHON) { $env:MAGICIAN_PYTHON } else { "D:\envs\omnivoice\python.exe" }
+$Python = if ($env:MAGICIAN_PYTHON) { $env:MAGICIAN_PYTHON } `
+    elseif (Test-Path "D:\envs\omnivoice\Scripts\python.exe") { "D:\envs\omnivoice\Scripts\python.exe" } `
+    else { "D:\envs\omnivoice\python.exe" }
 $Cloudflared = if ($env:MAGICIAN_CLOUDFLARED) { $env:MAGICIAN_CLOUDFLARED } else { "C:\Program Files (x86)\cloudflared\cloudflared.exe" }
 $TunnelConfig = if ($env:MAGICIAN_TUNNEL_CONFIG) { $env:MAGICIAN_TUNNEL_CONFIG } else { Join-Path $env:USERPROFILE ".cloudflared\magician.yml" }
 $LogDir = Join-Path $Root "data\logs"
