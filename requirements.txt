@@ -17,6 +17,7 @@ omnivoice==0.2.1
 transformers==5.24.0
 accelerate==1.16.0
 easyocr==1.7.2
+rapidocr==3.10.0
 opencv-python-headless==5.1.0.95
 pillow==13.0.0
 pyyaml==6.0.4

@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     vision_model: str = "gpt-6-luna"
     # Số frame/giây cho OCR và cho planner
     ocr_fps: float = 2.0
+    ocr_engine: str = "rapidocr"  # rapidocr (PP-OCRv5 onnx, nhẹ + arabic tốt) | easyocr (fallback)
     planner_fps: float = 1.0
     max_planner_frames: int = 60
     # Tỉ lệ thời lượng tối đa được cắt bỏ; vượt quá thì coi là không sửa được

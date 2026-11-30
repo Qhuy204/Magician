@@ -21,6 +21,9 @@ log = logging.getLogger(__name__)
 OCR_LANGS = {"ar": ["ar", "en"], "hi": ["hi", "en"], "pt": ["pt", "en"], "es": ["es", "en"], "fr": ["fr", "en"],
              "de": ["de", "en"], "it": ["it", "en"], "tr": ["tr", "en"], "ru": ["ru", "en"], "ja": ["ja", "en"],
              "ko": ["ko", "en"], "zh-cn": ["ch_sim", "en"]}
+# RapidOCR (PP-OCRv5 mobile, onnx): rec lang theo ngôn ngữ job; latin gom hầu hết ngôn ngữ Latin kèm số/ký hiệu
+RAPID_REC_LANG = {"ar": "arabic", "hi": "devanagari", "ru": "cyrillic", "ko": "korean", "zh-cn": "ch",
+                  "th": "th", "el": "el", "ta": "ta", "te": "te"}  # còn lại -> latin
 _ocr_lock = threading.Lock()
 _readers: dict[tuple, object] = {}
 
@@ -77,7 +80,42 @@ def sample_frames(path: Path, fps: float, max_side: int) -> list[tuple[float, np
     return [((i + 0.5) / fps, f) for i, f in enumerate(frames)]
 
 
+class _RapidReader:
+    """Adapter RapidOCR (PP-OCRv5 ONNX) về interface easyocr.readtext -> [(quad, text, conf)].
+
+    Nhẹ (~12MB models) và đọc Arabic/Latin tốt hơn EasyOCR trên text ad thực tế; chạy CPU
+    là tối ưu vì workload là nhiều inference nhỏ (DirectML không nhanh hơn, đã benchmark).
+    Lưu ý: rapidocr nhận ảnh BGR (cv2), frames của pipeline là RGB nên phải đảo kênh."""
+
+    def __init__(self, rec_lang: str):
+        from rapidocr import ModelType, OCRVersion, RapidOCR
+
+        self.eng = RapidOCR(params={
+            "Rec.lang_type": rec_lang, "Rec.model_type": ModelType.MOBILE,
+            "Rec.ocr_version": OCRVersion.PPOCRV5,
+            "Det.model_type": ModelType.MOBILE, "Det.ocr_version": OCRVersion.PPOCRV5,
+            "EngineConfig.onnxruntime.intra_op_num_threads": 4,
+        })
+
+    def readtext(self, img, paragraph=False):
+        r = self.eng(img[:, :, ::-1])
+        if not r.txts:
+            return []
+        return [(box, tx, float(sc)) for box, tx, sc in zip(r.boxes, r.txts, r.scores)]
+
+
 def _reader(lang: str):
+    if settings.ocr_engine == "rapidocr":
+        rec = RAPID_REC_LANG.get(lang, "latin")
+        key = ("rapid", rec)
+        if key not in _readers:
+            try:
+                _readers[key] = _RapidReader(rec)
+            except Exception as exc:
+                log.warning("rapidocr init fail (%s), fallback easyocr", exc)
+                _readers[key] = None
+        if _readers[key]:
+            return _readers[key]
     langs = tuple(OCR_LANGS.get(lang, ["en"]))
     if langs not in _readers:
         import easyocr
