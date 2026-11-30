@@ -54,11 +54,16 @@ def main() -> None:
         print(f"WARN: {args.provider} không có trong {avail}, fallback CPU", file=sys.stderr)
 
     if args.onnx_dir:
-        pt_dir = args.model or str(Path(args.onnx_dir) / "pytorch")
-        configure(args.onnx_dir, pt_dir)
+        configure(args.onnx_dir, str(Path(args.onnx_dir) / "pytorch"))
 
     adapter = ONNXAdapter(providers, threads=args.threads)
-    model = load_pytorch_model(torch.device("cpu"), model_src=args.model)
+    # Ưu tiên checkpoint pytorch local trong onnx-dir (đã ship/download sẵn);
+    # --model HF id chỉ là fallback khi local chưa có (from_pretrained tự tải).
+    from app.omnivoice_onnx import PT_MODEL_DIR
+    model_src = args.model
+    if args.onnx_dir and (PT_MODEL_DIR / "config.json").exists():
+        model_src = str(PT_MODEL_DIR)
+    model = load_pytorch_model(torch.device("cpu"), model_src=model_src)
     patch_omnivoice_with_onnx(model, adapter)
     gc.collect()
     prompts: OrderedDict = OrderedDict()
