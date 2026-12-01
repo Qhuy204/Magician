@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 VERDICTS = ("fixed_in_video", "outside_video", "unfixable", "not_found")
 # Tăng khi đổi SYSTEM: cache key của plan gồm version này để prompt mới không dùng lại plan cũ
-PLAN_PROMPT_VERSION = 3
+PLAN_PROMPT_VERSION = 4
 
 
 SYSTEM = """You are the compliance editor for TikTok video ads. Given TikTok's rejection reasons, the TikTok policy
@@ -37,6 +37,12 @@ per second, each labelled with its timestamp), decide how to fix the ad with the
   shot. Do NOT use it for anything else: app screens, phone screens, watermarks, creator handles, logos, QR codes,
   pop-ups, cash counters, claim graphics or captions are all left as they are - those are handled only by rewriting
   the voice-over and text.
+- blur_region {start, end, bbox, what}: blur an arbitrary rectangular zone during [start, end] - for violating
+  on-screen text/graphics that OCR did NOT capture as a track (small names inside app UI cards, moving or stylized
+  text, text OCR fragmented). bbox is normalized [x0,y0,x1,y1] estimated from the frames. When the same kind of
+  violating text recurs within one zone (e.g. names under sliding dating profile cards), draw ONE generous box
+  covering the whole zone where such text appears instead of many small ones. Never use it for 18+ imagery
+  (that is remove_region), and prefer remove_text whenever a matching OCR track exists.
 - add_disclaimer {key, start, end}: overlay a required disclaimer line. key is one of the playbook "disclaimers"
   (results_vary, terms_apply, financial_risk, responsible_drinking, gambling_responsible, healthy_lifestyle,
   consult_professional). Default start/end = whole video. The text is filled in the ad's language automatically.
@@ -82,11 +88,13 @@ Rules:
 - "review_feedback", when present, means this video was ALREADY edited once and a compliance check found these
   remaining problems: fix only them. Disclaimers / the AI-voice label already visible are intended: do not add them
   again or remove them. Texture cover panels from the earlier edit are intentional: do not cover them again,
-  only enlarge or extend them when the feedback says 18+ content is still visible.
+  only enlarge or extend them when the feedback says 18+ content is still visible. When feedback reports text
+  still visible that has no matching OCR track (OCR missed it), use blur_region with a generous box covering the
+  zone the feedback describes - never give up on text just because it has no track id.
 Respond with JSON only:
 {"decision": "fix" | "outside_only", "reason": str, "product": str, "fix_audio": bool,
  "sync_captions": bool,
- "visual_actions": [{"type": "replace_text"|"remove_text"|"remove_region"|"add_disclaimer", ...}],
+ "visual_actions": [{"type": "replace_text"|"remove_text"|"remove_region"|"blur_region"|"add_disclaimer", ...}],
  "findings": [{"reason_index": int, "group": str, "verdict": str, "fix": str}],
  "action_required": [{"type": str, "detail": str}], "notes": str}"""
 
@@ -191,6 +199,19 @@ def _validate(plan: dict, tracks: list[TextTrack], duration: float, n_reasons: i
                 start, end = 0.0, duration
             if not any(x["type"] == "add_disclaimer" and x["key"] == a["key"] for x in actions):
                 actions.append({"type": "add_disclaimer", "key": a["key"], "start": round(start, 2), "end": round(end, 2)})
+        elif kind == "blur_region":
+            try:
+                start, end = max(0.0, float(a["start"])), min(duration, float(a["end"]))
+                bb = [float(x) for x in (a.get("bbox") or [])]
+                if len(bb) != 4:
+                    continue
+                x0, y0, x1, y1 = (min(max(v, 0.0), 1.0) for v in bb)
+                if x1 - x0 < 0.02 or y1 - y0 < 0.01 or end - start < 0.05:
+                    continue
+            except (KeyError, TypeError, ValueError):
+                continue
+            actions.append({"type": "blur_region", "start": round(start, 2), "end": round(end, 2),
+                            "bbox": [round(v, 4) for v in (x0, y0, x1, y1)], "what": a.get("what", "")})
         elif kind in ("remove_region", "cut"):
             try:
                 start, end = max(0.0, float(a["start"])), min(duration, float(a["end"]))

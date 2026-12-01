@@ -310,6 +310,10 @@ def build_regions(actions: list[dict], tracks: dict[int, TextTrack], info: Video
                     reg.overlay = img
                     reg.overlay_xy = (tb[0] + (tb[2] - tb[0] - img.shape[1]) // 2, tb[1] + (tb[3] - tb[1] - img.shape[0]) // 2)
                 regions.append(reg)
+        elif a["type"] == "blur_region":
+            # vùng chữ nhật planner tự chỉ định bằng mắt (text OCR bỏ sót); pad rộng vì bbox ước lượng không chuẩn
+            box = _px_box(a["bbox"], info, 0.35)
+            regions.append(Region(a["start"], a["end"], box, "blur"))
         elif a["type"] in ("add_disclaimer", "aigc_label"):
             img, xy = overlay_label(a["text"], info, AIGC_BOX if a["type"] == "aigc_label" else DISCLAIMER_BOX)
             reg = Region(a["start"], a["end"], (xy[0], xy[1], xy[0] + img.shape[1], xy[1] + img.shape[0]), "overlay")
