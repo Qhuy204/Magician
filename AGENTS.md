@@ -111,6 +111,21 @@ tuỳ chọn XTTS-v2; mẫu từ chính vocal stem) → OmniVoice `duration` / a
 - `GET /jobs` list entry KHÔNG có `items` — chỉ có `progress{total,finished,<state>}`; item đầy đủ ở `GET /jobs/{id}`.
 - Event ts là epoch float (không phải ISO), kind/message/data/smart_ad_id.
 - Harness render test giữ trong repo: `node scripts/dashboard_test.mjs` (cần service đang chạy + .env có API_KEYS).
+- Giao diện theo style Ads Check V8 (khung xanh đậm + rail icon trái + bảng job sáng + panel chi tiết bên phải, font Google Sans Flex). Tự viết lại bằng HTML/CSS, không copy bundle/asset của SMIT.
+- Detail vẽ lại tại chỗ (`setHtml` so sánh HTML, card item theo key) — KHÔNG innerHTML cả detail mỗi lần poll, nếu không `<video>` đang phát bị reset. Link `/files` ký lại mỗi GET → cache theo path (`videoSrc`), dùng path tương đối.
+- Poll tiết kiệm rate limit (chung `RATE_LIMIT_PER_MINUTE` với client tích hợp): `/status` 15s, detail chỉ khi job còn chạy/đổi progress, events incremental `after=`.
+- Job `state=done` kể cả khi item lỗi hết → dashboard hiển thị theo `jobState()` (failed / done_issues).
+- Đồng hồ máy lệch: sync offset từ header `Date` của `/ready`, 401 "timestamp" tự retry 1 lần. Chỉ logout khi 401 invalid credentials.
+- Favicon phải inline (data URI): `/favicon.ico` không public → 401 → tính vào giới hạn 10 lần sai/phút/IP.
+- Duyệt tay: `POST /jobs/{id}/items/{aid}/review` (`jobs.review`). approve: needs_review → done/partial + gửi lại
+  item.done; revise: note cộng dồn vào `AdItem.reviewer_notes` (lưu trong request) rồi `retry(force)`. Lịch sử ở
+  `ItemResult.reviews`. Dashboard: tab/rail "Cần duyệt", panel duyệt trong item.
+- Pipeline feedback: `reviewer_notes` → planner (`reviewer_notes`, PLAN_PROMPT_VERSION 5) + rewrite; issues recheck
+  lượt 1 → cả planner lượt 2 lẫn rewrite (trước đây rewrite không thấy feedback nên lượt 2 không sửa được lỗi
+  voice-over). Cache rewrite giờ là `rewrite_v3.json`. Retry xoá cache theo pattern `plan*_raw.json`, `rewrite*.json`
+  (trước đây xoá nhầm tên cũ nên force-retry dùng lại plan/rewrite cũ).
+- Recheck: dải blur trên caption đã xoá/thay là cách xử lý chủ đích, không flag "hidden with blur".
+- E2E thật trên Chrome headless: `python scripts/dashboard_dev_server.py` (port 8011, pipeline giả, key dash:s3cret) rồi `node scripts/dashboard_e2e.mjs` (~40 case, gồm duyệt approve/revise). Harness: `BASE=http://127.0.0.1:8011 API_KEY=dash:s3cret node scripts/dashboard_test.mjs`.
 
 ## Quyết định thiết kế hiện tại (11/2026, theo yêu cầu user)
 - **Service không phán xét sản phẩm**: kể cả ngành bị cấm cũng sửa text+sound. Không còn triage, không còn decision `unfixable`.
