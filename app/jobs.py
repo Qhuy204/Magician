@@ -23,7 +23,7 @@ from .errors import NetworkError, classify, next_delay
 from .hardware import detect
 from .pipeline import JobCache, process_item
 from .runctx import RunContext
-from .schemas import TERMINAL_ITEM_STATES, ItemResult, Job, JobRequest, RetryRequest
+from .schemas import TERMINAL_ITEM_STATES, ItemResult, Job, JobRequest, RetryRequest, ReviewRequest
 from .security import check_public_url, sign_file_path, webhook_headers
 from .store import Store
 from .tiktok import fetch_reject_info, reasons_for_video
@@ -479,11 +479,12 @@ class JobManager:
                 item.landing_page_url = body.landing_page_url
             if res.smart_ad_id in body.reasons or body.product or res.state in ("done", "partial", "needs_review",
                                                                                  "no_changes"):
-                for f in ("triage.json", "plan_raw.json", "rewrite.json", "policy_groups.json"):
-                    (work / f).unlink(missing_ok=True)
+                # Cache plan/rewrite có version trong tên file (plan_v4_raw.json, rewrite_v3.json): xoá theo pattern,
+                # không thì force-retry dùng lại đúng kết quả cũ
+                for pattern in ("triage.json", "plan*_raw.json", "rewrite*.json", "policy_groups.json", "tts_*.wav"):
+                    for f in work.glob(pattern) if work.exists() else []:
+                        f.unlink(missing_ok=True)
                 shutil.rmtree(work / "pass2", ignore_errors=True)
-                for f in work.glob("tts_*.wav") if work.exists() else []:
-                    f.unlink(missing_ok=True)
             if res.state == "skipped" and item.status not in req.process_statuses:
                 req.process_statuses = [*req.process_statuses, item.status]
             job.items[idx] = ItemResult(smart_ad_id=res.smart_ad_id, smart_ad_name=res.smart_ad_name,
@@ -498,6 +499,48 @@ class JobManager:
             self.save(job, req)
             self._wake.set()
         return targets
+
+    def review(self, job: Job, smart_ad_id: str, body: ReviewRequest) -> ItemResult:
+        """Duyệt tay 1 item. approve: chấp nhận video needs_review hiện tại; revise: chạy lại từ video gốc kèm góp ý."""
+        idx = next((i for i, r in enumerate(job.items) if r.smart_ad_id == smart_ad_id), None)
+        if idx is None:
+            raise LookupError("không có item này trong job")
+        res = job.items[idx]
+        note = (body.note or "").strip() or None
+        if (job.job_id, idx) in self._running or res.state not in ("done", "partial", "needs_review"):
+            raise ValueError(f"item đang ở trạng thái {res.state}, chỉ duyệt được item done / partial / needs_review")
+        entry = {"decision": body.decision, "note": note, "at": _now().isoformat()}
+        if body.decision == "approve":
+            if res.state != "needs_review":
+                raise ValueError("chỉ approve được item needs_review")
+            if not (self.outputs_dir / job.job_id / f"{res.smart_ad_id}.mp4").exists():
+                raise ValueError("video kết quả không còn (đã bị dọn), cần revise để render lại")
+            outside = [a for a in res.action_required if a.get("type") != "aigc_label"]
+            res.state = "partial" if outside else "done"
+            res.error, res.error_code, res.retryable = None, None, None
+            res.reviews = [*res.reviews, entry]
+            self.event(job, res.smart_ad_id, "review_approved", note or "", {"state": res.state})
+            # Client chờ webhook để thay ad: gửi lại item.done (hoặc job.done nếu tắt item event)
+            self._enqueue_webhook(job, "item.done" if settings.webhook_item_events else "job.done", res)
+            self.save(job)
+            return res
+        if not note:
+            raise ValueError("revise cần note: mô tả cần sửa gì")
+        req = self.requests.get(job.job_id)
+        if req is None:
+            row = self.store._all("SELECT request FROM jobs WHERE job_id=?", (job.job_id,))
+            if not row or not row[0]["request"]:
+                raise ValueError("job không còn request gốc, không chạy lại được")
+            req = self.requests[job.job_id] = JobRequest.model_validate_json(row[0]["request"])
+        item = req.items[idx]
+        item.reviewer_notes = [*item.reviewer_notes, note]
+        history = [*res.reviews, entry]
+        self.event(job, res.smart_ad_id, "review_revise", note)
+        if not self.retry(job, RetryRequest(smart_ad_ids=[smart_ad_id], force=True)):
+            raise ValueError("không chạy lại được item")
+        job.items[idx].reviews = history
+        self.save(job, req)
+        return job.items[idx]
 
     # ---------------------------------------------------------- status views
     def progress(self, job: Job) -> dict[str, int]:

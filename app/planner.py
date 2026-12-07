@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 VERDICTS = ("fixed_in_video", "outside_video", "unfixable", "not_found")
 # Tăng khi đổi SYSTEM: cache key của plan gồm version này để prompt mới không dùng lại plan cũ
-PLAN_PROMPT_VERSION = 4
+PLAN_PROMPT_VERSION = 5
 
 
 SYSTEM = """You are the compliance editor for TikTok video ads. Given TikTok's rejection reasons, the TikTok policy
@@ -91,6 +91,10 @@ Rules:
   only enlarge or extend them when the feedback says 18+ content is still visible. When feedback reports text
   still visible that has no matching OCR track (OCR missed it), use blur_region with a generous box covering the
   zone the feedback describes - never give up on text just because it has no track id.
+- "reviewer_notes", when present, are instructions from a human reviewer who rejected an earlier edit of this ad
+  (the video you see is the ORIGINAL, unedited one unless review_feedback is also present). They are binding:
+  everything they ask to change must be covered by your plan (set fix_audio when they concern what is spoken,
+  replace/remove the captions they mention), in addition to the rejection reasons.
 Respond with JSON only:
 {"decision": "fix" | "outside_only", "reason": str, "product": str, "fix_audio": bool,
  "sync_captions": bool,
@@ -125,6 +129,7 @@ def plan_fix(
     client: OpenAI, reasons: list[ReviewReason], duration: float, segments: list[dict], language: str | None,
     tracks: list[TextTrack], frames: list[tuple[float, "object"]], violation_images: list[str], hint: str | None,
     product: str | None = None, policy: dict | None = None, review_feedback: list[dict] | None = None,
+    reviewer_notes: list[str] | None = None,
 ) -> dict:
     payload = {
         "ad": hint,
@@ -138,6 +143,8 @@ def plan_fix(
     }
     if review_feedback:
         payload["review_feedback"] = review_feedback
+    if reviewer_notes:
+        payload["reviewer_notes"] = reviewer_notes
     content = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}, *_frame_content(frames, violation_images)]
     r = client.chat.completions.create(
         model=settings.vision_model,

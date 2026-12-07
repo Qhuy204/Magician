@@ -177,6 +177,7 @@ Header `X-API-Key: <secret>`. Đơn giản hơn nhưng không chống được r
 | GET | `/jobs/{job_id}/events` | ✓ | Timeline: từng lần chạy, retry, lỗi, kill (`?after=<id>` để lấy tiếp) |
 | POST | `/jobs/{job_id}/retry` | ✓ | Chạy lại item lỗi / bị huỷ, có thể kèm link video mới |
 | POST | `/jobs/{job_id}/cancel` | ✓ | Huỷ / kill cả job hoặc một số item |
+| POST | `/jobs/{job_id}/items/{smart_ad_id}/review` | ✓ | Duyệt tay item `needs_review`: `approve` (dùng video, gửi lại webhook) hoặc `revise` (sửa lại kèm góp ý) |
 | GET | `/jobs/{job_id}/webhooks` | ✓ | Lịch sử gửi webhook của job |
 | POST | `/jobs/{job_id}/webhooks/resend` | ✓ | Gửi lại webhook `job.done` |
 | GET | `/files/{job_id}/{smart_ad_id}.mp4?exp=&sig=` | link ký | Tải video kết quả |
@@ -194,7 +195,8 @@ Giao diện quản lý job tại `/ui` (hoặc `/`), public qua tunnel. Trang HT
 
 - Danh sách job lọc theo trạng thái, tiến độ từng job, tự làm mới (5s khi có job chạy, 15s khi rảnh; trong giới hạn rate limit 60 req/phút).
 - Chi tiết job: item card theo state, pipeline stepper trực tiếp cho item đang chạy, video kết quả phát ngay trong trang (link `/files` đã ký sẵn trong `output_video_url`), voice-over gốc → viết lại, sửa hình, policy findings, việc cần làm ngoài video, targeting fix, compliance check, caption mới, landing page, timings, nhật ký sự kiện.
-- Thao tác: retry (kèm link video mới / ad_text / landing_page_url / force), cancel, tạo job mới bằng cách dán JSON review.
+- Thao tác: retry (kèm link video mới / ad_text / landing_page_url / force), cancel (cả job hoặc từng item), tạo job mới bằng cách dán JSON review.
+- **Duyệt** (tab / nút rail "Cần duyệt", có badge số item chờ): item `needs_review` tự mở, hiện video kết quả cạnh danh sách vấn đề recheck tìm thấy, hai nút **Duyệt — dùng video này** và **Sửa lại kèm góp ý** (góp ý điền sẵn các vấn đề recheck để sửa / xoá bớt). Item `done` / `partial` cũng có nút sửa lại kèm góp ý. Lịch sử duyệt hiện trong item.
 - Chỉ thấy job của client đã đăng nhập (cùng cách API lọc theo `client_id`).
 
 ### POST /jobs
@@ -329,9 +331,11 @@ Trạng thái item:
 | `state` | Ý nghĩa |
 |---|---|
 | `pending` | Đang chờ trong hàng đợi |
-| `running` | Đang xử lý; `stage` là bước hiện tại (`download`, `separate`, `transcribe`, `ocr`, `plan`, `rewrite`, `tts`, `render`, `mux`) |
+| `running` | Đang xử lý; `stage` là bước hiện tại (`download`, `policy`, `separate`, `transcribe`, `ocr`, `plan`, `rewrite`, `tts`, `render`, `mux`, `recheck`) |
 | `retrying` | Lỗi tạm thời, tự chạy lại lúc `next_retry_at` |
 | `done` | Có video mới ở `output_video_url` |
+| `partial` | Có video mới, nhưng còn việc phải làm ngoài video (`action_required`: targeting, caption, landing page...) |
+| `needs_review` | Có video mới nhưng recheck tự động vẫn thấy vấn đề (`compliance_check.issues`, `error_code: "needs_review"`). **Đừng thay ad tự động**: chờ người duyệt qua `POST .../review` (dashboard tab "Cần duyệt") |
 | `no_changes` | Không sửa (video không có gì vi phạm để sửa, hoặc vi phạm hoàn toàn ngoài video); lý do nằm trong `error` và `plan` |
 | `skipped` | `status` không thuộc `process_statuses`, hoặc trùng ad đang chạy (`duplicate_of`) |
 | `failed` | Lỗi và đã hết lượt tự retry, xem `error_code` / `error`. `retryable: true` = gọi `/retry` có thể thành công |
@@ -419,6 +423,22 @@ Body (tùy chọn, bỏ trống = retry mọi item `failed` / `cancelled`):
 - `force: true` + `smart_ad_ids`: chạy lại cả item `done` / `no_changes` / `skipped` (bỏ kết quả plan/rewrite, giữ video + transcript).
 - `200 {"retried": [...], "state": "running"}`; `409` nếu không có item nào retry được.
 
+### POST /jobs/{job_id}/items/{smart_ad_id}/review
+Duyệt tay 1 item (client sở hữu job). Body:
+```json
+{"decision": "approve", "note": "tuỳ chọn"}
+{"decision": "revise", "note": "Bỏ câu 'he is online', chỉ nói về caller ID; thay caption 'I KNOW'"}
+```
+- `approve`: chỉ cho item `needs_review` còn file video. Item → `done` (hoặc `partial` nếu còn `action_required`),
+  `error` / `error_code` xoá, thêm `{"decision": "approve", "note", "at"}` vào `item.reviews`, rồi **gửi lại webhook**
+  `item.done` (hoặc `job.done` nếu `WEBHOOK_ITEM_EVENTS=false`) để client tiến hành thay ad.
+- `revise`: cho item `needs_review` / `done` / `partial`, `note` bắt buộc. Góp ý được cộng dồn vào request gốc
+  (`reviewer_notes`), item chạy lại từ video gốc (giữ video + tách giọng + transcript, bỏ plan / rewrite / TTS cũ);
+  planner và bước viết lại voice-over nhận góp ý như chỉ dẫn bắt buộc, kết quả lại qua recheck. Xong có `item.done`
+  / `job.done` mới như bình thường.
+- `200 {"decision", "state"}`; `404` item không có trong job; `409` sai trạng thái (đang chạy, approve item không
+  phải `needs_review`, revise thiếu note).
+
 ### POST /jobs/{job_id}/cancel
 Body tùy chọn `{"smart_ad_ids": [...]}`; bỏ trống = huỷ mọi item chưa xong và đánh dấu job `cancelled`.
 - Item đang chờ / chờ retry → `cancelled` ngay.
@@ -486,6 +506,9 @@ Nếu job có `callback_url`, service gửi `POST` cho 2 loại event:
   Gửi lại thủ công: `POST /jobs/{id}/webhooks/resend`.
 - Không follow redirect. `callback_url` được kiểm tra SSRF lại lúc gửi.
 - Gọi `/retry` làm job chạy lại → khi xong có `job.done` mới (event_id mới).
+- Item `needs_review` được duyệt (`POST .../review` `approve`) → gửi lại `item.done` với `item.state = "done"` /
+  `"partial"` và `item.reviews[-1].decision = "approve"` (event_id mới). Client nên chỉ thay ad khi state là
+  `done` / `partial`, không thay khi `needs_review`.
 
 Phía nhận phải verify bằng **raw body** (không parse JSON rồi stringify lại), từ chối nếu timestamp lệch quá 5 phút,
 trả 2xx nhanh (xử lý nặng thì đẩy vào queue riêng) và bỏ qua `event_id` đã xử lý:

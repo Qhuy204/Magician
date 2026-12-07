@@ -13,7 +13,7 @@ from . import logsetup
 from .config import settings
 from .hardware import detect, live_stats
 from .jobs import manager
-from .schemas import CancelRequest, Job, JobRequest, RetryRequest
+from .schemas import CancelRequest, Job, JobRequest, RetryRequest, ReviewRequest
 from .security import AuthError, authenticate, check_public_url, verify_file_path
 
 logsetup.setup()
@@ -162,6 +162,20 @@ async def retry_job(job_id: str, request: Request, body: RetryRequest | None = N
         raise HTTPException(409, "không có item nào retry được (đang chạy, sai smart_ad_id, hoặc item done/no_changes "
                                  "mà không có force=true)")
     return {"job_id": job_id, "retried": retried, "state": job.state, "status_url": _status_url(job_id)}
+
+
+@app.post("/jobs/{job_id}/items/{smart_ad_id}/review")
+async def review_item(job_id: str, smart_ad_id: str, body: ReviewRequest, request: Request):
+    """Duyệt tay item: approve = dùng video needs_review hiện tại (gửi lại webhook), revise = sửa lại kèm góp ý."""
+    job = _own_job(job_id, request)
+    try:
+        res = manager.review(job, smart_ad_id, body)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"job_id": job_id, "smart_ad_id": smart_ad_id, "decision": body.decision, "state": res.state,
+            "status_url": _status_url(job_id)}
 
 
 @app.post("/jobs/{job_id}/cancel")

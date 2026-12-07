@@ -30,12 +30,17 @@ Rules:
   claims the video does not support.
 - segment_ids in one edit must be consecutive. Never overlap edits.
 - Plain spoken text only: no emojis, no hashtags, no stage directions.
-- If the rejection is not caused by the spoken audio (e.g. visuals, landing page, targeting), return no edits.
+- "review_feedback", when present, lists problems found in an earlier edit of this ad: by an automated compliance
+  check and/or a human reviewer ("Human reviewer: ..."). Every problem there about what is SPOKEN must be fixed:
+  rewrite the segments it points at even if they looked compliant to you. Human reviewer instructions take priority
+  over your own judgement. Ignore feedback about visuals / captions (handled elsewhere).
+- If the rejection is not caused by the spoken audio (e.g. visuals, landing page, targeting) and review_feedback has
+  nothing about the voice-over, return no edits.
 Respond with JSON only: {"edits": [{"segment_ids": [int], "new_text": str, "reason": str}], "notes": str}"""
 
 
 def plan_edits(client: OpenAI, segments: list[dict], language: str, reject_reasons: list[str], campaign: str | None,
-               product: str | None = None, policy: dict | None = None) -> dict:
+               product: str | None = None, policy: dict | None = None, feedback: list[str] | None = None) -> dict:
     payload = {
         "campaign": campaign,
         "product": product,
@@ -48,6 +53,8 @@ def plan_edits(client: OpenAI, segments: list[dict], language: str, reject_reaso
         ],
         "note": "When merging several segments in one edit, max_chars / min_chars are the sums over those segments.",
     }
+    if feedback:
+        payload["review_feedback"] = feedback
     r = client.chat.completions.create(
         model=settings.rewrite_model,
         response_format={"type": "json_object"},

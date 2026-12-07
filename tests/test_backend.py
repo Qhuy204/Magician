@@ -36,6 +36,7 @@ for p in errors.POLICIES.values():
 
 # ----------------------------------------------------------------- fake pipeline
 CALLS: dict[str, int] = {}
+REVIEW_NOTES: dict[str, list[str]] = {}
 GATE = threading.Event()
 
 
@@ -64,6 +65,16 @@ def fake_process(item, res, reasons, work, out, campaign, cache):
     if kind == "ffkill":
         with runctx.stage("render"):
             runctx.run([sys.executable, "-c", "import time; time.sleep(60)"])
+    if kind == "review":
+        REVIEW_NOTES[item.smart_ad_id] = list(item.reviewer_notes)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"mp4")
+        if not item.reviewer_notes:
+            res.compliance_check = {"passed": False, "issues": [{"problem": "voice-over still claims X"}], "passes": 2}
+            res.state, res.error = "needs_review", "voice-over still claims X"
+            return
+        res.state = "done"
+        return
     if kind == "unfixable":
         res.plan = {"decision": "unfixable"}
         res.state, res.error = "no_changes", "product-level"
@@ -279,6 +290,57 @@ def test_webhooks_item_and_job_with_retry(client):
     deliveries = signed(client, "GET", f"/jobs/{jid}/webhooks").json()["deliveries"]
     assert all(d["state"] == "delivered" for d in deliveries) and max(d["attempts"] for d in deliveries) >= 2
     assert signed(client, "POST", f"/jobs/{jid}/webhooks/resend").json()["queued"] == 1
+
+
+def test_review_approve_and_revise(client):
+    HOOKS.clear()
+    r = signed(client, "POST", "/jobs", payload("review_a", "review_b", "ok_r3", callback=f"{HOOK_URL}/rv"))
+    jid = r.json()["job_id"]
+    job = wait(client, jid, lambda j: j["state"] == "done")
+    it = items(job)
+    assert it["review_a"]["state"] == "needs_review" and it["review_a"]["error_code"] == "needs_review"
+    base = f"/jobs/{jid}/items"
+    # chỉ approve được item needs_review; revise bắt buộc note; item lạ = 404
+    assert signed(client, "POST", f"{base}/ok_r3/review", {"decision": "approve"}).status_code == 409
+    assert signed(client, "POST", f"{base}/review_b/review", {"decision": "revise"}).status_code == 409
+    assert signed(client, "POST", f"{base}/nope/review", {"decision": "approve"}).status_code == 404
+    assert signed(client, "POST", f"{base}/review_a/review", {"decision": "approve"}, cid="other",
+                  secret="0ther").status_code == 404
+
+    r = signed(client, "POST", f"{base}/review_a/review", {"decision": "approve", "note": "ok với tôi"})
+    assert r.status_code == 200 and r.json()["state"] == "done", r.text
+    a = items(signed(client, "GET", f"/jobs/{jid}").json())["review_a"]
+    assert a["state"] == "done" and a["error_code"] is None and a["reviews"][-1]["decision"] == "approve"
+    assert "/files/" in a["output_video_url"]
+    end = time.time() + 10
+    while time.time() < end and not any(h["event"] == "item.done" and h["body"]["item"]["smart_ad_id"] == "review_a"
+                                        and h["body"]["item"]["state"] == "done" for h in HOOKS):
+        time.sleep(0.1)
+    hook = next(h for h in HOOKS if h["event"] == "item.done" and h["body"]["item"]["smart_ad_id"] == "review_a"
+                and h["body"]["item"]["state"] == "done")
+    assert hook["body"]["item"]["reviews"][-1]["decision"] == "approve"
+
+    r = signed(client, "POST", f"{base}/review_b/review", {"decision": "revise", "note": "bỏ câu 'he is online'"})
+    assert r.status_code == 200 and r.json()["state"] == "pending", r.text
+    job = wait(client, jid, lambda j: j["state"] == "done" and items(j)["review_b"]["state"] == "done")
+    b = items(job)["review_b"]
+    assert REVIEW_NOTES["review_b"] == ["bỏ câu 'he is online'"]
+    assert [x["decision"] for x in b["reviews"]] == ["revise"]
+    kinds = [e["kind"] for e in signed(client, "GET", f"/jobs/{jid}/events").json()["events"]]
+    assert "review_approved" in kinds and "review_revise" in kinds
+
+
+def test_force_retry_clears_versioned_caches(client):
+    r = signed(client, "POST", "/jobs", payload("ok_cache"))
+    jid = r.json()["job_id"]
+    wait(client, jid, lambda j: j["state"] == "done")
+    work = jobs_mod.manager.work_dir(jid, "ok_cache")
+    for f in ("plan_v5_raw.json", "rewrite_v3.json", "tts_0.wav", "transcript.json"):
+        (work / f).write_text("x")
+    r = signed(client, "POST", f"/jobs/{jid}/retry", {"smart_ad_ids": ["ok_cache"], "force": True})
+    assert r.status_code == 200, r.text
+    assert not (work / "plan_v5_raw.json").exists() and not (work / "rewrite_v3.json").exists()
+    assert not (work / "tts_0.wav").exists() and (work / "transcript.json").exists()
 
 
 def test_ready_status_metrics(client):

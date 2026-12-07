@@ -306,14 +306,17 @@ def _even(frames: list, limit: int) -> list:
 
 
 def _rewrite_voiceover(client, result, segments, language, vocals, sr, work, cache, hint, timed,
-                       product: str | None = None, policy: dict | None = None) -> np.ndarray:
+                       product: str | None = None, policy: dict | None = None,
+                       feedback: list[str] | None = None) -> np.ndarray:
     """Viết lại câu thoại vi phạm, đọc lại bằng giọng clone và ghép vào vocal stem. Trả về vocal mới."""
     reason_lines = result.reject_reasons
     new_vocals = vocals.copy()
     with timed("rewrite"):
-        script_key = _digest(json.dumps([language, reason_lines, [x["text"] for x in segments], product], ensure_ascii=False))
+        script_key = _digest(json.dumps([language, reason_lines, [x["text"] for x in segments], product, feedback],
+                                        ensure_ascii=False))
         audio_plan = cache.get(("rewrite", script_key), lambda: _persisted(
-            work / "rewrite_v2.json", lambda: plan_edits(client, segments, language, reason_lines, hint, product, policy)))
+            work / "rewrite_v3.json", lambda: plan_edits(client, segments, language, reason_lines, hint, product, policy,
+                                                         feedback)))
     if not audio_plan["edits"]:
         return new_vocals
     by_id = {s["id"]: s for s in segments}
@@ -412,11 +415,12 @@ def _fix_pass(ctx: dict, video: Path, work: Path, out_path: Path, feedback: list
     track_map = {t.id: t for t in tracks}
 
     with timed("plan"):
-        plan_key = _digest(json.dumps([PLAN_PROMPT_VERSION, video_key, [r.model_dump() for r in reasons], declared, feedback],
-                                      ensure_ascii=False))
+        notes = ctx["reviewer_notes"]
+        plan_key = _digest(json.dumps([PLAN_PROMPT_VERSION, video_key, [r.model_dump() for r in reasons], declared, feedback,
+                                       notes], ensure_ascii=False))
         plan = cache.get(("plan", plan_key), lambda: _persisted(work / f"plan_v{PLAN_PROMPT_VERSION}_raw.json", lambda: plan_fix(
             client, reasons, info.duration, segments, language, tracks, planner_frames, ctx["violation_images"], hint,
-            declared, ctx["policy"], feedback)))
+            declared, ctx["policy"], feedback, notes)))
     if ctx["pass_no"] == 1:
         result.plan = plan
         result.policy_findings = plan.get("findings") or []
@@ -475,8 +479,13 @@ def _fix_pass(ctx: dict, video: Path, work: Path, out_path: Path, feedback: list
     new_vocals = vocals
     n_edits = len(result.edits)
     if plan["fix_audio"] and segments and language:
+        # Góp ý cho bước viết lại: người duyệt + vấn đề recheck lượt trước (trước đây rewrite không thấy feedback
+        # nên lượt 2 không sửa được lỗi voice-over mà recheck chỉ ra)
+        rewrite_feedback = [f"Human reviewer: {n}" for n in ctx["reviewer_notes"]] + [
+            f"{i.get('time') or ''} {i.get('problem', '')} {('Fix: ' + i['fix_hint']) if i.get('fix_hint') else ''}".strip()
+            for i in feedback or []]
         new_vocals = _rewrite_voiceover(client, result, segments, language, vocals, sr, work, cache, hint, timed,
-                                        declared or plan.get("product"), ctx["policy"])
+                                        declared or plan.get("product"), ctx["policy"], rewrite_feedback or None)
     pass_edits = result.edits[n_edits:]
 
     lang = language or result.language or ctx["market_language"]
@@ -579,6 +588,7 @@ def process_item(
     ctx = {
         "item": item, "result": result, "reasons": reasons, "cache": cache, "client": client, "timed": timed,
         "declared": declared, "groups": groups, "policy": policy, "pass_no": 1, "aigc_added": False,
+        "reviewer_notes": list(item.reviewer_notes),
         "actions_required": [], "market_language": policies.language_for_regions(regions) or "en",
         "hint": " | ".join(x for x in (campaign, item.smart_ad_name, Path(urlparse(item.video_url).path).name) if x),
         "violation_images": _download_images([u for r in reasons for u in r.violation_frames] + item.violation_frames,

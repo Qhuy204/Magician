@@ -26,6 +26,11 @@ covered segment, covered segments missing their blend layer (clean unblended vio
 or left garbled, when
 a disclaimer is unreadable, when the voice-over still states the violating claim, or when captions contradict the new
 voice-over.
+Removed or replaced captions are covered by a blurred strip ("remove_text" / "replace_text" in
+"applied_visual_edits"; replace_text draws the new text over the strip): blurring the old caption IS the intended way
+this editor removes text. Never flag a caption for being "hidden with blur instead of removed", and never flag the
+blur strip itself. Flag it only when the violating words are still legible through or around the blur, or when part
+of a violating caption was left unblurred.
 Judge the video as a whole with its NEW voice-over. Visuals of apps, phones and product demonstrations are NEVER
 flagged - not even when they depict capabilities the rewritten voice-over no longer claims (entering a number,
 viewing chats, spy-like screens): this editor deliberately leaves footage untouched and fixes only the voice-over

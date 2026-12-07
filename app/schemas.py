@@ -70,6 +70,8 @@ class AdItem(BaseModel):
     ad_text: str | None = None
     landing_page_url: str | None = None
     call_to_action: str | None = None
+    # Góp ý của người duyệt (POST .../review decision=revise), cộng dồn qua các lần; pipeline đưa cho planner + rewrite
+    reviewer_notes: list[str] = []
 
     @model_validator(mode="before")
     @classmethod
@@ -181,6 +183,8 @@ class ItemResult(BaseModel):
     finished_at: datetime | None = None
     # item trùng với item đang chạy ở job khác (cùng ad + video + reasons)
     duplicate_of: str | None = None
+    # Lịch sử duyệt tay: [{decision: approve|revise, note, at}] — approve = người duyệt chấp nhận video needs_review
+    reviews: list[dict[str, Any]] = []
 
 
 class Job(BaseModel):
@@ -218,6 +222,15 @@ class RetryRequest(BaseModel):
     visual_method: Literal["auto", "blur"] | None = None
     ad_text: str | None = None
     landing_page_url: str | None = None
+
+
+class ReviewRequest(BaseModel):
+    """Body của POST /jobs/{id}/items/{smart_ad_id}/review.
+    approve: chấp nhận video hiện tại của item needs_review (=> done/partial + webhook item.done).
+    revise: chạy lại item từ video gốc, note = góp ý bắt buộc cho planner + rewrite."""
+
+    decision: Literal["approve", "revise"]
+    note: str | None = Field(None, max_length=2000)
 
 
 class CancelRequest(BaseModel):
