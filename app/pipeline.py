@@ -655,6 +655,9 @@ def process_item(
         if result.compliance_check and not result.compliance_check["passed"]:
             result.state = "needs_review"
             result.error = "; ".join(i["problem"] for i in result.compliance_check["issues"])[:1000]
+        elif settings.require_review:
+            result.state = "needs_review"
+            result.error = "đạt recheck — chờ duyệt thủ công trước khi thay ad"
         else:
             outside = [a for a in result.action_required if a["type"] not in ("aigc_label",)]
             result.state = "partial" if outside else "done"

@@ -584,7 +584,8 @@ Khuyến nghị thêm ở phía Cloudflare: WAF rule chỉ cho IP của dashboar
 | `OCR_FPS` / `PLANNER_FPS` / `MAX_PLANNER_FRAMES` | `2` / `1` / `60` | Mật độ frame cho OCR và cho planner |
 | `MAX_VIDEO_SECONDS` | `180` | Video dài hơn bị từ chối (`invalid_input`) |
 | `RECHECK` / `RECHECK_RETRY` | `true` / `true` | Kiểm tra lại video sau khi sửa / sửa thêm 1 lượt nếu còn vi phạm |
-| `AIGC_OVERLAY` | `true` | Chèn nhãn "AI-generated voice" khi voice-over được clone |
+| `AIGC_OVERLAY` | `false` | Chèn nhãn "AI-generated voice" khi voice-over được clone |
+| `REQUIRE_REVIEW` | `false` | `true` = mọi item có video dừng ở `needs_review`, chỉ về `done`/`partial` sau khi duyệt qua `POST .../review` — client không tự thay ad |
 | `VIDEO_CRF` | `18` | Chất lượng encode lại (thấp = đẹp hơn, file nặng hơn) |
 | `MODELS_DIR` | `DATA_DIR/models` | Nơi lưu model EasyOCR + LaMa (tự tải lần đầu) |
 | `COQUI_TOS_AGREED` | | Chỉ cho XTTS: đặt `1` để xác nhận license CPML |

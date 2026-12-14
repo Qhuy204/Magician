@@ -125,6 +125,10 @@ tuỳ chọn XTTS-v2; mẫu từ chính vocal stem) → OmniVoice `duration` / a
   voice-over). Cache rewrite giờ là `rewrite_v3.json`. Retry xoá cache theo pattern `plan*_raw.json`, `rewrite*.json`
   (trước đây xoá nhầm tên cũ nên force-retry dùng lại plan/rewrite cũ).
 - Recheck: dải blur trên caption đã xoá/thay là cách xử lý chủ đích, không flag "hidden with blur".
+- `REQUIRE_REVIEW=true` (`config.require_review`): mọi item render xong dừng ở `needs_review`
+  (`error="đạt recheck — chờ duyệt thủ công"`), client chỉ thay ad sau approve. `AIGC_OVERLAY` mặc định
+  `false` (không burn nhãn "AI-generated voice" lên video); `action_required: aigc_label` vẫn có trong
+  kết quả item để client biết phải bật nhãn AIGC trên TikTok.
 - E2E thật trên Chrome headless: `python scripts/dashboard_dev_server.py` (port 8011, pipeline giả, key dash:s3cret) rồi `node scripts/dashboard_e2e.mjs` (~40 case, gồm duyệt approve/revise). Harness: `BASE=http://127.0.0.1:8011 API_KEY=dash:s3cret node scripts/dashboard_test.mjs`.
 
 ## Quyết định thiết kế hiện tại (11/2026, theo yêu cầu user)
